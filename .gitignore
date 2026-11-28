@@ -1,0 +1,7 @@
+target/
+dist-input/
+dist-output/
+*.zip
+.idea/
+.vscode/
+dependency-reduced-pom.xml

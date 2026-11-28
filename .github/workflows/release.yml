@@ -1,0 +1,100 @@
+name: Build & Release Kharchik
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+          cache: "maven"
+
+      - name: Build bundled JAR
+        run: mvn -B clean package
+
+      - name: Prepare jpackage input
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-input
+          Copy-Item target/kharchik-all.jar dist-input/
+
+      - name: Package standalone Windows app
+        shell: pwsh
+        run: |
+          jpackage `
+            --type app-image `
+            --name Kharchik `
+            --input dist-input `
+            --main-jar kharchik-all.jar `
+            --main-class com.kharchik.Launcher `
+            --icon src/main/resources/icon.ico `
+            --dest dist-output
+
+      - name: Zip portable Windows app
+        shell: pwsh
+        run: Compress-Archive -Path dist-output/Kharchik -DestinationPath Kharchik-Windows.zip
+
+      - name: Publish Windows build to Release
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: Kharchik-Windows.zip
+          generate_release_notes: true
+
+  build-macos:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+          cache: "maven"
+
+      - name: Build bundled JAR
+        run: mvn -B clean package
+
+      - name: Prepare jpackage input
+        run: |
+          mkdir -p dist-input
+          cp target/kharchik-all.jar dist-input/
+
+      - name: Package standalone macOS app
+        run: |
+          jpackage \
+            --type app-image \
+            --name Kharchik \
+            --input dist-input \
+            --main-jar kharchik-all.jar \
+            --main-class com.kharchik.Launcher \
+            --icon src/main/resources/icon.icns \
+            --dest dist-output
+
+      - name: Zip macOS app bundle
+        run: ditto -c -k --sequesterRsrc --keepParent dist-output/Kharchik.app Kharchik-macOS.zip
+
+      - name: Publish macOS build to Release
+        uses: softprops/action-gh-release@v2
+        if: startsWith(github.ref, 'refs/tags/')
+        with:
+          files: Kharchik-macOS.zip
+          generate_release_notes: true
