@@ -53,7 +53,7 @@ public class App extends Application {
     private static final Comparator<Txn> NEWEST_FIRST = Comparator.comparing(Txn::date).thenComparing(Txn::id)
             .reversed();
 
-    private final NumberFormat money = NumberFormat.getCurrencyInstance(new Locale("en", "IN"));
+    private final NumberFormat money = NumberFormat.getCurrencyInstance(Locale.forLanguageTag("en-IN"));
     private final ObservableList<Txn> txns = FXCollections.observableArrayList();
     private final String[] titles = { "Dashboard", "Transactions", "Budgets" };
     private final String[] navIcons = { "✦", "⇄", "◎" };
@@ -64,8 +64,12 @@ public class App extends Application {
     private final Preferences prefs = Preferences.userNodeForPackage(App.class);
 
     private boolean loadingProfiles = false;
+    private boolean loadingMembers = false;
     private boolean simpleMode = false;
     private boolean dailySheetMode = false;
+    private boolean familyMode = false;
+    private String selectedMember = "All Members";
+    private final ComboBox<String> memberFilter = new ComboBox<>();
     private Database db;
     private Stage stage;
     private String css;
@@ -73,6 +77,7 @@ public class App extends Application {
     private LocalDate selectedDate = LocalDate.now();
     private final Button todayBtn = ghost("↻ Today");
     private int page = 0;
+    private boolean refocusAmount = false;
 
     public static void main(String[] args) {
         launch(args);
@@ -145,7 +150,8 @@ public class App extends Application {
 
         Button add = new Button("＋  Add");
         add.getStyleClass().add("primary-btn");
-        add.setTooltip(new Tooltip("Add transaction (Ctrl+N)"));
+        add.setTooltip(new Tooltip("Add transaction ("
+                + (System.getProperty("os.name").toLowerCase().contains("mac") ? "⌘" : "Ctrl+") + "N)"));
         add.setOnAction(e -> editDialog(null));
 
         HBox topBar = new HBox(14, brand, hspacer(), navPill, hspacer(), profileBox, manage, add);
@@ -191,7 +197,17 @@ public class App extends Application {
         Label greeting = new Label(greetingText());
         greeting.getStyleClass().add("greeting");
 
-        HBox subBar = new HBox(12, greeting, hspacer(), todayBtn, datePill);
+        memberFilter.getStyleClass().add("profile-combo");
+        memberFilter.setPrefWidth(175);
+        memberFilter.setOnAction(e -> {
+            String m = memberFilter.getValue();
+            if (loadingMembers || m == null || m.equals(selectedMember))
+                return;
+            selectedMember = m;
+            refresh();
+        });
+
+        HBox subBar = new HBox(12, greeting, hspacer(), memberFilter, todayBtn, datePill);
         subBar.setAlignment(Pos.CENTER_LEFT);
 
         VBox contentWrap = new VBox(20, topBar, subBar, body);
@@ -205,16 +221,28 @@ public class App extends Application {
         Scene scene = new Scene(shell, 1360, 860);
         scene.getStylesheets().add(css);
         scene.getAccelerators().put(
-                new KeyCodeCombination(KeyCode.N, KeyCombination.CONTROL_DOWN), () -> editDialog(null));
+                new KeyCodeCombination(KeyCode.N, KeyCombination.SHORTCUT_DOWN), () -> editDialog(null));
+        scene.getAccelerators().put(
+                new KeyCodeCombination(KeyCode.LEFT, KeyCombination.SHORTCUT_DOWN), () -> stepDay(-1));
+        scene.getAccelerators().put(
+                new KeyCodeCombination(KeyCode.RIGHT, KeyCombination.SHORTCUT_DOWN), () -> stepDay(1));
 
         s.getIcons().addAll(
                 new Image(getClass().getResourceAsStream("/icon-32.png")),
                 new Image(getClass().getResourceAsStream("/icon.png")));
-        s.setTitle("Kharchik");
+        s.setTitle("Kharchik 1.0.1");
         s.setScene(scene);
         s.setMinWidth(1020);
         s.setMinHeight(680);
         s.show();
+        refresh();
+    }
+
+    private void stepDay(int delta) {
+        if (!dailySheetMode || page != 0)
+            return;
+        selectedDate = selectedDate.plusDays(delta);
+        month = YearMonth.from(selectedDate);
         refresh();
     }
 
@@ -294,6 +322,23 @@ public class App extends Application {
     private void refresh() {
         simpleMode = db.isSimple();
         dailySheetMode = db.isDailySheet();
+        familyMode = db.isFamily();
+        memberFilter.setVisible(familyMode);
+        memberFilter.setManaged(familyMode);
+        if (familyMode) {
+            loadingMembers = true;
+            List<String> opts = new ArrayList<>();
+            opts.add("All Members");
+            opts.add("Shared");
+            opts.addAll(db.members());
+            memberFilter.getItems().setAll(opts);
+            if (!opts.contains(selectedMember))
+                selectedMember = "All Members";
+            memberFilter.setValue(selectedMember);
+            loadingMembers = false;
+        } else {
+            selectedMember = "All Members";
+        }
         boolean dayNav = dailySheetMode && page == 0;
         monthLabel.setText(dayNav ? selectedDate.format(DAY) : month.format(MON));
         boolean showToday = dayNav && !selectedDate.equals(LocalDate.now());
@@ -418,8 +463,9 @@ public class App extends Application {
     // ---------------------------------------------------- daily balance sheet
 
     private Node dailySheetDashboard() {
-        double overallBalance = total(txns, "INCOME") - total(txns, "EXPENSE");
-        double spentOnDate = txns.stream()
+        List<Txn> visible = txns.stream().filter(this::matchesMember).collect(Collectors.toList());
+        double overallBalance = total(visible, "INCOME") - total(visible, "EXPENSE");
+        double spentOnDate = visible.stream()
                 .filter(t -> t.date().equals(selectedDate) && t.type().equals("EXPENSE"))
                 .mapToDouble(Txn::amount).sum();
         YearMonth selectedMonth = YearMonth.from(selectedDate);
@@ -444,11 +490,55 @@ public class App extends Application {
         HBox topBento = new HBox(18, wallet, rightStats);
         HBox quickAdd = quickAddBar(true);
 
-        VBox content = new VBox(18, topBento, quickAdd, daySheetCard(selectedDate));
+        VBox content = new VBox(18, topBento, quickAdd, daySheetCard(selectedDate), monthDaysCard());
         ScrollPane sp = new ScrollPane(content);
         sp.setFitToWidth(true);
         sp.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         return sp;
+    }
+
+    private VBox monthDaysCard() {
+        YearMonth ym = YearMonth.from(selectedDate);
+        List<Txn> visible = txns.stream().filter(this::matchesMember).collect(Collectors.toList());
+        double running = visible.stream()
+                .filter(t -> t.date().isBefore(ym.atDay(1)))
+                .mapToDouble(t -> t.type().equals("INCOME") ? t.amount() : -t.amount())
+                .sum();
+        TreeMap<LocalDate, double[]> byDay = new TreeMap<>();
+        for (Txn t : visible) {
+            if (!YearMonth.from(t.date()).equals(ym))
+                continue;
+            double[] a = byDay.computeIfAbsent(t.date(), k -> new double[2]);
+            a[t.type().equals("INCOME") ? 0 : 1] += t.amount();
+        }
+        VBox rows = new VBox(6);
+        for (Map.Entry<LocalDate, double[]> e : byDay.entrySet()) {
+            LocalDate day = e.getKey();
+            double given = e.getValue()[0];
+            double spent = e.getValue()[1];
+            running += given - spent;
+            Label date = new Label(day.format(DateTimeFormatter.ofPattern("EEE, dd MMM")));
+            date.getStyleClass().add("muted");
+            date.setMinWidth(110);
+            Label sp = new Label("↘ " + fmt(spent));
+            sp.getStyleClass().add("neg");
+            Label gv = new Label(given > 0 ? "↗ " + fmt(given) : "");
+            gv.getStyleClass().add("pos");
+            Label bal = new Label("Balance " + fmt(running));
+            bal.getStyleClass().add(day.equals(selectedDate) ? "pos" : "muted");
+            HBox row = new HBox(16, date, sp, gv, hspacer(), bal);
+            row.setAlignment(Pos.CENTER_LEFT);
+            row.getStyleClass().add("sheet-row");
+            row.setCursor(javafx.scene.Cursor.HAND);
+            row.setOnMouseClicked(ev -> {
+                selectedDate = day;
+                refresh();
+            });
+            rows.getChildren().add(0, row);
+        }
+        if (rows.getChildren().isEmpty())
+            rows.getChildren().add(empty("Nothing logged this month yet."));
+        return card("▤  THIS MONTH, DAY BY DAY", rows);
     }
 
     private HBox quickAddBar(boolean sheetMode) {
@@ -456,14 +546,29 @@ public class App extends Application {
         tag.getStyleClass().add("quick-tag");
 
         TextField amtField = new TextField();
-        amtField.setPromptText("Amount (₹)");
-        amtField.setPrefWidth(135);
+        amtField.setPromptText(sheetMode ? "Amounts, e.g. 12 12 40" : "Amount (₹)");
+        amtField.setPrefWidth(sheetMode ? 210 : 135);
 
         ComboBox<String> catBox = new ComboBox<>(FXCollections.observableArrayList(EXPENSE_CATS));
         catBox.setValue("Food");
 
+        List<String> memberOpts = new ArrayList<>();
+        memberOpts.add("Shared");
+        if (familyMode)
+            memberOpts.addAll(db.members());
+        ComboBox<String> memberBox = new ComboBox<>(FXCollections.observableArrayList(memberOpts));
+        memberBox.setValue(familyMode && !selectedMember.equals("All Members") && memberOpts.contains(selectedMember)
+                ? selectedMember
+                : "Shared");
+        memberBox.setVisible(familyMode);
+        memberBox.setManaged(familyMode);
+
         TextField noteField = new TextField();
         noteField.setPromptText("Quick note (optional)...");
+        noteField.setVisible(!sheetMode);
+        noteField.setManaged(!sheetMode);
+        catBox.setVisible(!sheetMode);
+        catBox.setManaged(!sheetMode);
         HBox.setHgrow(noteField, Priority.ALWAYS);
 
         Button expBtn = new Button("↘  Add Expense");
@@ -475,24 +580,32 @@ public class App extends Application {
         incBtn.setManaged(!simpleMode);
 
         Runnable submitExp = () -> {
-            double v = parse(amtField.getText());
-            if (v <= 0) {
+            List<Double> vals = parseMany(amtField.getText());
+            if (vals == null) {
                 amtField.requestFocus();
                 return;
             }
             LocalDate d = sheetMode ? selectedDate : LocalDate.now();
-            db.add(new Txn(0, d, "EXPENSE", catBox.getValue(), v, noteField.getText().trim()));
+            refocusAmount = true;
+            for (double v : vals) {
+                db.add(new Txn(0, d, "EXPENSE", sheetMode ? "Daily" : catBox.getValue(), v, noteField.getText().trim(),
+                        familyMode ? memberBox.getValue() : ""));
+            }
             reload();
         };
 
         Runnable submitInc = () -> {
-            double v = parse(amtField.getText());
-            if (v <= 0) {
+            List<Double> vals = parseMany(amtField.getText());
+            if (vals == null) {
                 amtField.requestFocus();
                 return;
             }
             LocalDate d = sheetMode ? selectedDate : LocalDate.now();
-            db.add(new Txn(0, d, "INCOME", sheetMode ? "Allowance" : "Salary", v, noteField.getText().trim()));
+            refocusAmount = true;
+            for (double v : vals) {
+                db.add(new Txn(0, d, "INCOME", sheetMode ? "Allowance" : "Salary", v, noteField.getText().trim(),
+                        familyMode ? memberBox.getValue() : ""));
+            }
             reload();
         };
 
@@ -504,8 +617,32 @@ public class App extends Application {
         HBox bar = new HBox(10);
         bar.setAlignment(Pos.CENTER_LEFT);
         bar.getStyleClass().add("quick-bar");
-        bar.getChildren().addAll(tag, amtField, catBox, noteField, expBtn, incBtn);
+        bar.getChildren().addAll(tag, amtField, catBox, memberBox, noteField);
+        if (sheetMode)
+            bar.getChildren().add(hspacer());
+        bar.getChildren().addAll(expBtn, incBtn);
+        if (refocusAmount) {
+            refocusAmount = false;
+            Platform.runLater(amtField::requestFocus);
+        }
         return bar;
+    }
+
+    /**
+     * "12 12 40" or "12+12+40" gives [12, 12, 40]; null if any part is not a
+     * positive number.
+     */
+    private static List<Double> parseMany(String s) {
+        if (s == null || s.isBlank())
+            return null;
+        List<Double> out = new ArrayList<>();
+        for (String p : s.trim().split("[\\s+]+")) {
+            double v = parse(p);
+            if (v <= 0)
+                return null;
+            out.add(v);
+        }
+        return out;
     }
 
     private VBox walletHero(String title, String value, String subtitle) {
@@ -554,12 +691,15 @@ public class App extends Application {
     }
 
     private VBox daySheetCard(LocalDate date) {
+        boolean sheetCaptions = false; // set to true to show category chips on the daily sheet
         double opening = txns.stream()
+                .filter(this::matchesMember)
                 .filter(t -> t.date().isBefore(date))
                 .mapToDouble(t -> t.type().equals("INCOME") ? t.amount() : -t.amount())
                 .sum();
 
         List<Txn> dayTxns = txns.stream()
+                .filter(this::matchesMember)
                 .filter(t -> t.date().equals(date))
                 .sorted(Comparator.comparingLong(Txn::id))
                 .collect(Collectors.toList());
@@ -609,7 +749,14 @@ public class App extends Application {
             delBtn.setTooltip(new Tooltip("Delete entry"));
             delBtn.setOnAction(e -> confirmDelete(t));
 
-            HBox row = new HBox(12, icon, cat, note, hspacer(), price, editBtn, delBtn);
+            HBox row = sheetCaptions ? new HBox(12, icon, cat) : new HBox(12, icon);
+            if (familyMode) {
+                Label mem = new Label("◉ " + (t.member().isBlank() ? "Shared" : t.member()));
+                mem.getStyleClass().addAll("chip", "cat-slate");
+                mem.setMinWidth(Region.USE_PREF_SIZE);
+                row.getChildren().add(mem);
+            }
+            row.getChildren().addAll(hspacer(), price, editBtn, delBtn);
             row.setAlignment(Pos.CENTER_LEFT);
             row.getStyleClass().add("sheet-row");
             items.getChildren().add(row);
@@ -646,7 +793,14 @@ public class App extends Application {
         amt.setMinWidth(115);
         amt.setAlignment(Pos.CENTER_RIGHT);
 
-        HBox h = new HBox(14, cat, note, hspacer(), date, amt);
+        HBox h = new HBox(14, cat);
+        if (familyMode) {
+            Label mem = new Label("◉ " + (t.member().isBlank() ? "Shared" : t.member()));
+            mem.getStyleClass().addAll("chip", "cat-slate");
+            mem.setMinWidth(Region.USE_PREF_SIZE);
+            h.getChildren().add(mem);
+        }
+        h.getChildren().addAll(note, hspacer(), date, amt);
         h.setAlignment(Pos.CENTER_LEFT);
         h.getStyleClass().add("activity-row");
         return h;
@@ -670,7 +824,8 @@ public class App extends Application {
             String ty = type.getValue();
             filtered.setPredicate(t -> (ty.equals("All") || t.type().equalsIgnoreCase(ty))
                     && (q.isEmpty() || t.note().toLowerCase().contains(q)
-                            || t.category().toLowerCase().contains(q)));
+                            || t.category().toLowerCase().contains(q)
+                            || t.member().toLowerCase().contains(q)));
         };
         search.textProperty().addListener((o, a, b) -> apply.run());
         type.valueProperty().addListener((o, a, b) -> apply.run());
@@ -697,8 +852,15 @@ public class App extends Application {
             }
         });
         table.getColumns().add(cDate);
-        table.getColumns().add(cCat);
-        table.getColumns().add(cNote);
+        if (familyMode) {
+            table.getColumns().add(col("MEMBER", 130, t -> t.member().isBlank() ? "Shared" : t.member()));
+        }
+        if (!dailySheetMode)
+            table.getColumns().add(cCat);
+        else
+            table.getColumns().add(col("TYPE", 120, t -> t.type().equals("INCOME") ? "Given" : "Spent"));
+        if (!dailySheetMode)
+            table.getColumns().add(cNote);
         table.getColumns().add(cAmt);
 
         table.setRowFactory(tv -> {
@@ -742,7 +904,8 @@ public class App extends Application {
         if (t == null)
             return;
         Alert a = new Alert(Alert.AlertType.CONFIRMATION,
-                "Delete " + fmt(t.amount()) + " in " + t.category() + " from " + t.date().format(DAY) + "?",
+                "Delete " + fmt(t.amount()) + (dailySheetMode ? "" : " in " + t.category()) + " from "
+                        + t.date().format(DAY) + "?",
                 ButtonType.YES, ButtonType.NO);
         a.setTitle("Delete entry");
         a.setHeaderText(null);
@@ -762,9 +925,10 @@ public class App extends Application {
         if (f == null)
             return;
         try (PrintWriter w = new PrintWriter(f, StandardCharsets.UTF_8)) {
-            w.println("Date,Type,Category,Amount,Note");
+            w.println("Date,Type,Category,Member,Amount,Note");
             txns.stream().sorted(Comparator.comparing(Txn::date)).forEach(t -> w.println(String.join(",",
-                    t.date().toString(), t.type(), t.category(), plain(t.amount()),
+                    t.date().toString(), t.type(), t.category(),
+                    "\"" + t.member().replace("\"", "\"\"") + "\"", plain(t.amount()),
                     "\"" + t.note().replace("\"", "\"\"") + "\"")));
         } catch (Exception e) {
             error("Could not save the file: " + e.getMessage());
@@ -891,10 +1055,32 @@ public class App extends Application {
         TextField note = new TextField(ex == null ? "" : ex.note());
         note.setPromptText("What was it for? (optional)");
 
+        boolean fam = db.isFamily();
+        List<String> memberOpts = new ArrayList<>();
+        memberOpts.add("Shared");
+        if (fam)
+            memberOpts.addAll(db.members());
+        ComboBox<String> memberBox = new ComboBox<>(FXCollections.observableArrayList(memberOpts));
+        memberBox.setMaxWidth(Double.MAX_VALUE);
+        if (ex != null && !ex.member().isBlank()) {
+            if (!memberOpts.contains(ex.member()))
+                memberBox.getItems().add(ex.member());
+            memberBox.setValue(ex.member());
+        } else {
+            memberBox.setValue(fam && !selectedMember.equals("All Members") && memberOpts.contains(selectedMember)
+                    ? selectedMember
+                    : "Shared");
+        }
+
         VBox catField = field("CATEGORY", cat);
+        VBox memberField = field("MEMBER", memberBox);
+        memberField.setVisible(fam);
+        memberField.setManaged(fam);
         VBox noteField = field("NOTE", note);
 
-        VBox form = new VBox(14, seg, field("AMOUNT (₹)", amt), catField, field("DATE", dp), noteField);
+        VBox form = sheet
+                ? new VBox(14, seg, field("AMOUNT (₹)", amt), memberField, field("DATE", dp))
+                : new VBox(14, seg, field("AMOUNT (₹)", amt), catField, memberField, field("DATE", dp), noteField);
         form.setPrefWidth(390);
         form.setPadding(new Insets(8, 4, 4, 4));
 
@@ -910,9 +1096,10 @@ public class App extends Application {
                 return null;
             dp.commitValue();
             return new Txn(ex == null ? 0 : ex.id(), dp.getValue(), inc.isSelected() ? "INCOME" : "EXPENSE",
-                    cat.getValue(),
+                    sheet ? (ex != null ? ex.category() : (inc.isSelected() ? "Allowance" : "Daily")) : cat.getValue(),
                     parse(amt.getText()),
-                    note.getText().trim());
+                    note.getText().trim(),
+                    fam ? memberBox.getValue() : "");
         });
 
         Platform.runLater(amt::requestFocus);
@@ -1002,14 +1189,50 @@ public class App extends Application {
         modeBox.setValue("Standard");
         modeBox.setMaxWidth(Double.MAX_VALUE);
 
-        Button mode = ghost("⇄  Switch mode");
+        CheckBox familyCheck = new CheckBox("Family profile (multiple members)");
+
+        Button mode = ghost("⇄  Apply mode");
         mode.disableProperty().bind(list.getSelectionModel().selectedItemProperty().isNull());
         mode.setOnAction(e -> {
             Profile p = list.getSelectionModel().getSelectedItem();
             if (p == null)
                 return;
-            db.setMode(p.id(), (p.mode() + 1) % 3);
+            db.setMode(p.id(), modeBox.getSelectionModel().getSelectedIndex());
             list.getItems().setAll(db.profiles());
+        });
+
+        Button toggleFamily = ghost("⇄  Family on/off");
+        toggleFamily.disableProperty().bind(list.getSelectionModel().selectedItemProperty().isNull());
+        toggleFamily.setOnAction(e -> {
+            Profile p = list.getSelectionModel().getSelectedItem();
+            if (p == null)
+                return;
+            db.setFamily(p.id(), !p.family());
+            list.getItems().setAll(db.profiles());
+        });
+
+        Button membersBtn = ghost("◉  Members");
+        membersBtn.disableProperty().bind(Bindings.createBooleanBinding(() -> {
+            Profile p = list.getSelectionModel().getSelectedItem();
+            return p == null || !p.family();
+        }, list.getSelectionModel().selectedItemProperty()));
+        membersBtn.setOnAction(e -> {
+            Profile p = list.getSelectionModel().getSelectedItem();
+            if (p != null && p.family())
+                membersDialog(p, d);
+        });
+
+        Button mergeBtn = ghost("⤵  Merge into Family");
+        mergeBtn.disableProperty().bind(Bindings.createBooleanBinding(() -> {
+            Profile p = list.getSelectionModel().getSelectedItem();
+            return p == null || p.family();
+        }, list.getSelectionModel().selectedItemProperty()));
+        mergeBtn.setOnAction(e -> {
+            Profile p = list.getSelectionModel().getSelectedItem();
+            if (p != null && !p.family()) {
+                mergeDialog(p, d);
+                list.getItems().setAll(db.profiles());
+            }
         });
         list.setCellFactory(lv -> new ListCell<>() {
             @Override
@@ -1030,7 +1253,7 @@ public class App extends Application {
                 return;
             }
             try {
-                db.addProfile(n, modeBox.getSelectionModel().getSelectedIndex());
+                db.addProfile(n, modeBox.getSelectionModel().getSelectedIndex(), familyCheck.isSelected());
                 name.clear();
                 msg.setText("");
                 list.getItems().setAll(db.profiles());
@@ -1075,8 +1298,9 @@ public class App extends Application {
             }
         });
 
-        VBox form = new VBox(12, list, new HBox(8, name, add), modeBox,
-                new HBox(8, rename, del, mode), msg);
+        VBox form = new VBox(12, list, new HBox(8, name, add), modeBox, familyCheck,
+                new HBox(8, rename, del, mode),
+                new HBox(8, toggleFamily, membersBtn, mergeBtn), msg);
         form.setPadding(new Insets(8, 4, 4, 4));
         d.getDialogPane().setContent(form);
         d.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
@@ -1087,8 +1311,110 @@ public class App extends Application {
         reload();
     }
 
+    private void membersDialog(Profile family, Dialog<?> owner) {
+        Dialog<Void> d = new Dialog<>();
+        d.setTitle("Members — " + family.name());
+        d.setHeaderText(null);
+        d.initOwner(owner.getDialogPane().getScene().getWindow());
+        d.getDialogPane().getStylesheets().add(css);
+
+        ListView<String> list = new ListView<>(FXCollections.observableArrayList(db.members(family.id())));
+        list.setPrefSize(340, 170);
+        TextField name = new TextField();
+        name.setPromptText("Member name (e.g. Mom, Dad, Miheer)");
+        HBox.setHgrow(name, Priority.ALWAYS);
+        Label msg = new Label();
+        msg.getStyleClass().add("neg");
+
+        Button add = ghost("＋  Add");
+        Button remove = ghost("×  Remove");
+        remove.disableProperty().bind(list.getSelectionModel().selectedItemProperty().isNull());
+
+        add.setOnAction(e -> {
+            String n = name.getText().trim();
+            if (n.isEmpty() || n.equalsIgnoreCase("Shared") || n.equalsIgnoreCase("All Members")) {
+                msg.setText("Enter a valid member name.");
+                return;
+            }
+            try {
+                db.addMember(family.id(), n);
+                name.clear();
+                msg.setText("");
+                list.getItems().setAll(db.members(family.id()));
+            } catch (RuntimeException ex) {
+                msg.setText("That member already exists.");
+            }
+        });
+        remove.setOnAction(e -> {
+            String m = list.getSelectionModel().getSelectedItem();
+            if (m != null) {
+                db.removeMember(family.id(), m);
+                list.getItems().setAll(db.members(family.id()));
+            }
+        });
+
+        VBox form = new VBox(12, list, new HBox(8, name, add), remove, msg);
+        form.setPadding(new Insets(8, 4, 4, 4));
+        d.getDialogPane().setContent(form);
+        d.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
+        d.showAndWait();
+    }
+
+    private void mergeDialog(Profile source, Dialog<?> owner) {
+        List<Profile> families = db.profiles().stream().filter(Profile::family).collect(Collectors.toList());
+        if (families.isEmpty()) {
+            Alert a = new Alert(Alert.AlertType.INFORMATION,
+                    "Create a Family profile first, then merge \"" + source.name() + "\" into it.");
+            a.setHeaderText(null);
+            a.initOwner(owner.getDialogPane().getScene().getWindow());
+            a.getDialogPane().getStylesheets().add(css);
+            a.showAndWait();
+            return;
+        }
+
+        Dialog<ButtonType> d = new Dialog<>();
+        d.setTitle("Merge \"" + source.name() + "\" into Family");
+        d.setHeaderText(null);
+        d.initOwner(owner.getDialogPane().getScene().getWindow());
+        d.getDialogPane().getStylesheets().add(css);
+
+        ComboBox<Profile> targetBox = new ComboBox<>(FXCollections.observableArrayList(families));
+        targetBox.setValue(families.get(0));
+        targetBox.setMaxWidth(Double.MAX_VALUE);
+
+        TextField memberName = new TextField(source.name());
+        CheckBox deleteOriginal = new CheckBox("Delete \"" + source.name() + "\" profile after merging");
+
+        VBox form = new VBox(14,
+                field("TARGET FAMILY PROFILE", targetBox),
+                field("TAG ALL ENTRIES UNDER MEMBER NAME", memberName),
+                deleteOriginal);
+        form.setPrefWidth(360);
+        form.setPadding(new Insets(8, 4, 4, 4));
+
+        ButtonType merge = new ButtonType("Merge", ButtonBar.ButtonData.OK_DONE);
+        d.getDialogPane().setContent(form);
+        d.getDialogPane().getButtonTypes().addAll(merge, ButtonType.CANCEL);
+        d.getDialogPane().lookupButton(merge).disableProperty().bind(Bindings.createBooleanBinding(
+                () -> memberName.getText().trim().isEmpty() || targetBox.getValue() == null,
+                memberName.textProperty(), targetBox.valueProperty()));
+
+        d.showAndWait().filter(bt -> bt == merge).ifPresent(bt -> {
+            db.mergeIntoFamily(source.id(), targetBox.getValue().id(),
+                    memberName.getText().trim(), deleteOriginal.isSelected());
+        });
+    }
+
+    private boolean matchesMember(Txn t) {
+        return !familyMode || selectedMember.equals("All Members")
+                || selectedMember.equalsIgnoreCase(t.member().isBlank() ? "Shared" : t.member());
+    }
+
     private List<Txn> inMonth(YearMonth m) {
-        return txns.stream().filter(t -> YearMonth.from(t.date()).equals(m)).collect(Collectors.toList());
+        return txns.stream()
+                .filter(t -> YearMonth.from(t.date()).equals(m))
+                .filter(this::matchesMember)
+                .collect(Collectors.toList());
     }
 
     private static double total(Collection<Txn> l, String type) {
@@ -1096,6 +1422,7 @@ public class App extends Application {
     }
 
     private String fmt(double v) {
+        v = Math.round(v * 100.0) / 100.0;
         int digits = v == Math.rint(v) ? 0 : 2;
         money.setMinimumFractionDigits(digits);
         money.setMaximumFractionDigits(digits);

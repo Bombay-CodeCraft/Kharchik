@@ -14,10 +14,14 @@ import java.util.*;
 public class Database {
     private static final String TXN_SQL = "CREATE TABLE IF NOT EXISTS txn(" +
             "id INTEGER PRIMARY KEY AUTOINCREMENT, profile_id INTEGER NOT NULL DEFAULT 1, " +
-            "date TEXT NOT NULL, type TEXT NOT NULL, category TEXT NOT NULL, amount REAL NOT NULL, note TEXT)";
+            "date TEXT NOT NULL, type TEXT NOT NULL, category TEXT NOT NULL, amount REAL NOT NULL, " +
+            "note TEXT, member TEXT NOT NULL DEFAULT '')";
     private static final String BUDGET_SQL = "CREATE TABLE IF NOT EXISTS budget(" +
             "profile_id INTEGER NOT NULL, category TEXT NOT NULL, amount REAL NOT NULL, " +
             "PRIMARY KEY(profile_id, category))";
+    private static final String MEMBER_SQL = "CREATE TABLE IF NOT EXISTS family_member(" +
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, profile_id INTEGER NOT NULL, " +
+            "name TEXT NOT NULL COLLATE NOCASE, UNIQUE(profile_id, name))";
 
     private final Connection c;
     private long profileId = 1;
@@ -25,16 +29,53 @@ public class Database {
     public Database() throws Exception {
         Path dir = Path.of(System.getProperty("user.home"), ".kharchik");
         Files.createDirectories(dir);
-        c = DriverManager.getConnection("jdbc:sqlite:" + dir.resolve("kharchik.db"));
+        Path oldDb = Path.of(System.getProperty("user.home"), ".spendly", "spendly.db");
+        Path newDb = dir.resolve("kharchik.db");
+        if (Files.exists(oldDb) && !Files.exists(newDb)) {
+            try {
+                Files.copy(oldDb, newDb);
+            } catch (Exception ignored) {
+            }
+        }
+        Path liveDb = dir.resolve("kharchik.db");
+        if (Files.exists(liveDb)) {
+            try {
+                Path backups = Files.createDirectories(dir.resolve("backups"));
+                Path today = backups.resolve("kharchik-" + java.time.LocalDate.now() + ".db");
+                if (!Files.exists(today))
+                    Files.copy(liveDb, today);
+                try (var files = Files.list(backups)) {
+                    files.filter(f -> f.getFileName().toString().matches("kharchik-\\d{4}-\\d{2}-\\d{2}\\.db"))
+                            .sorted(Comparator.reverseOrder())
+                            .skip(7)
+                            .forEach(f -> {
+                                try {
+                                    Files.delete(f);
+                                } catch (Exception ignored) {
+                                }
+                            });
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        c = DriverManager.getConnection("jdbc:sqlite:" + liveDb);
         try (Statement s = c.createStatement()) {
             s.execute("CREATE TABLE IF NOT EXISTS profile(" +
                     "id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE)");
             s.execute("INSERT INTO profile(name) SELECT 'Me' WHERE NOT EXISTS (SELECT 1 FROM profile)");
             s.execute(TXN_SQL);
             s.execute(BUDGET_SQL);
+            s.execute(MEMBER_SQL);
 
             if (!hasColumn("profile", "simple")) {
                 s.execute("ALTER TABLE profile ADD COLUMN simple INTEGER NOT NULL DEFAULT 0");
+            }
+            if (!hasColumn("profile", "is_family")) {
+                s.execute("ALTER TABLE profile ADD COLUMN is_family INTEGER NOT NULL DEFAULT 0");
+                s.execute("UPDATE profile SET is_family = 1, simple = 0 WHERE simple = 3");
+            }
+            if (!hasColumn("txn", "member")) {
+                s.execute("ALTER TABLE txn ADD COLUMN member TEXT NOT NULL DEFAULT ''");
             }
             // Upgrade data saved by the single-person version: it all goes to the first
             // profile.
@@ -66,9 +107,9 @@ public class Database {
     public List<Profile> profiles() {
         List<Profile> out = new ArrayList<>();
         try (Statement s = c.createStatement();
-                ResultSet r = s.executeQuery("SELECT id, name, simple FROM profile ORDER BY id")) {
+                ResultSet r = s.executeQuery("SELECT id, name, simple, is_family FROM profile ORDER BY id")) {
             while (r.next())
-                out.add(new Profile(r.getLong(1), r.getString(2), r.getInt(3)));
+                out.add(new Profile(r.getLong(1), r.getString(2), r.getInt(3), r.getInt(4) == 1));
         } catch (SQLException e) {
             throw new RuntimeException(e);
         }
@@ -90,6 +131,87 @@ public class Database {
         return profileMode() == Profile.DAILY_SHEET;
     }
 
+    public boolean isFamily() {
+        return profiles().stream()
+                .filter(p -> p.id() == profileId)
+                .map(Profile::family)
+                .findFirst().orElse(false);
+    }
+
+    public List<String> members(long pid) {
+        List<String> out = new ArrayList<>();
+        try (PreparedStatement p = c.prepareStatement(
+                "SELECT name FROM family_member WHERE profile_id=? ORDER BY name COLLATE NOCASE")) {
+            p.setLong(1, pid);
+            try (ResultSet r = p.executeQuery()) {
+                while (r.next())
+                    out.add(r.getString(1));
+            }
+        } catch (SQLException e) {
+            throw new RuntimeException(e);
+        }
+        return out;
+    }
+
+    public List<String> members() {
+        return members(profileId);
+    }
+
+    public void addMember(long pid, String name) {
+        run("INSERT INTO family_member(profile_id, name) VALUES(?,?)", pid, name);
+    }
+
+    public void removeMember(long pid, String name) {
+        run("DELETE FROM family_member WHERE profile_id=? AND name=?", pid, name);
+    }
+
+    public void mergeIntoFamily(long sourceProfileId, long targetFamilyId, String memberName, boolean deleteSource) {
+        try {
+            c.setAutoCommit(false);
+            try (PreparedStatement p = c.prepareStatement(
+                    "INSERT OR IGNORE INTO family_member(profile_id, name) VALUES(?,?)")) {
+                p.setLong(1, targetFamilyId);
+                p.setString(2, memberName);
+                p.executeUpdate();
+            }
+            try (PreparedStatement p = c.prepareStatement(
+                    "INSERT INTO txn(profile_id, date, type, category, amount, note, member) " +
+                            "SELECT ?, date, type, category, amount, note, ? FROM txn WHERE profile_id=?")) {
+                p.setLong(1, targetFamilyId);
+                p.setString(2, memberName);
+                p.setLong(3, sourceProfileId);
+                p.executeUpdate();
+            }
+            if (deleteSource) {
+                for (String sql : List.of(
+                        "DELETE FROM txn WHERE profile_id=?",
+                        "DELETE FROM budget WHERE profile_id=?",
+                        "DELETE FROM family_member WHERE profile_id=?",
+                        "DELETE FROM profile WHERE id=?")) {
+                    try (PreparedStatement p = c.prepareStatement(sql)) {
+                        p.setLong(1, sourceProfileId);
+                        p.executeUpdate();
+                    }
+                }
+                if (sourceProfileId == profileId) {
+                    profileId = targetFamilyId;
+                }
+            }
+            c.commit();
+        } catch (SQLException e) {
+            try {
+                c.rollback();
+            } catch (SQLException ignored) {
+            }
+            throw new RuntimeException(e);
+        } finally {
+            try {
+                c.setAutoCommit(true);
+            } catch (SQLException ignored) {
+            }
+        }
+    }
+
     public void setMode(long id, int mode) {
         run("UPDATE profile SET simple=? WHERE id=?", mode, id);
     }
@@ -107,8 +229,12 @@ public class Database {
         profileId = all.stream().anyMatch(p -> p.id() == id) ? id : all.get(0).id();
     }
 
-    public void addProfile(String name, int mode) {
-        run("INSERT INTO profile(name, simple) VALUES(?,?)", name, mode);
+    public void addProfile(String name, int mode, boolean family) {
+        run("INSERT INTO profile(name, simple, is_family) VALUES(?,?,?)", name, mode, family ? 1 : 0);
+    }
+
+    public void setFamily(long id, boolean family) {
+        run("UPDATE profile SET is_family=? WHERE id=?", family ? 1 : 0, id);
     }
 
     public void renameProfile(long id, String name) {
@@ -118,6 +244,7 @@ public class Database {
     public void deleteProfile(long id) {
         run("DELETE FROM txn WHERE profile_id=?", id);
         run("DELETE FROM budget WHERE profile_id=?", id);
+        run("DELETE FROM family_member WHERE profile_id=?", id);
         run("DELETE FROM profile WHERE id=?", id);
         if (id == profileId)
             profileId = profiles().get(0).id();
@@ -127,14 +254,16 @@ public class Database {
 
     public List<Txn> all() {
         List<Txn> out = new ArrayList<>();
-        String sql = "SELECT id,date,type,category,amount,note FROM txn WHERE profile_id=? ORDER BY date DESC, id DESC";
+        String sql = "SELECT id,date,type,category,amount,note,member FROM txn WHERE profile_id=? ORDER BY date DESC, id DESC";
         try (PreparedStatement p = c.prepareStatement(sql)) {
             p.setLong(1, profileId);
             try (ResultSet r = p.executeQuery()) {
                 while (r.next()) {
                     String note = r.getString(6);
+                    String member = r.getString(7);
                     out.add(new Txn(r.getLong(1), LocalDate.parse(r.getString(2)), r.getString(3),
-                            r.getString(4), r.getDouble(5), note == null ? "" : note));
+                            r.getString(4), r.getDouble(5), note == null ? "" : note,
+                            member == null ? "" : member));
                 }
             }
         } catch (SQLException e) {
@@ -144,13 +273,15 @@ public class Database {
     }
 
     public void add(Txn t) {
-        run("INSERT INTO txn(profile_id,date,type,category,amount,note) VALUES(?,?,?,?,?,?)",
-                profileId, t.date().toString(), t.type(), t.category(), t.amount(), t.note());
+        run("INSERT INTO txn(profile_id,date,type,category,amount,note,member) VALUES(?,?,?,?,?,?,?)",
+                profileId, t.date().toString(), t.type(), t.category(), t.amount(), t.note(),
+                t.member() == null ? "" : t.member());
     }
 
     public void update(Txn t) {
-        run("UPDATE txn SET date=?, type=?, category=?, amount=?, note=? WHERE id=? AND profile_id=?",
-                t.date().toString(), t.type(), t.category(), t.amount(), t.note(), t.id(), profileId);
+        run("UPDATE txn SET date=?, type=?, category=?, amount=?, note=?, member=? WHERE id=? AND profile_id=?",
+                t.date().toString(), t.type(), t.category(), t.amount(), t.note(),
+                t.member() == null ? "" : t.member(), t.id(), profileId);
     }
 
     public void delete(long id) {

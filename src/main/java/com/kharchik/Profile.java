@@ -1,10 +1,6 @@
 package com.kharchik;
 
-/**
- * A person whose spending is tracked separately.
- * mode: 0 = Standard, 1 = Expenses only, 2 = Daily Balance Sheet.
- */
-public record Profile(long id, String name, int mode) {
+public record Profile(long id, String name, int mode, boolean family) {
     public static final int STANDARD = 0;
     public static final int SIMPLE = 1;
     public static final int DAILY_SHEET = 2;
@@ -18,15 +14,19 @@ public record Profile(long id, String name, int mode) {
     }
 
     public String modeLabel() {
-        return switch (mode) {
-            case SIMPLE -> "   (expenses only)";
-            case DAILY_SHEET -> "   (daily balance sheet)";
+        String base = switch (mode) {
+            case SIMPLE -> "expenses only";
+            case DAILY_SHEET -> "daily balance sheet";
             default -> "";
         };
+        if (family) {
+            return base.isEmpty() ? "   (family)" : "   (" + base + ", family)";
+        }
+        return base.isEmpty() ? "" : "   (" + base + ")";
     }
 
     @Override
     public String toString() {
-        return name;
+        return name + modeLabel();
     }
 }

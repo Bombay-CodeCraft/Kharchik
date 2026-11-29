@@ -11,7 +11,9 @@
   -coral: #ff5e84;
   -amber: #ffb84d;
 
-  -fx-font-family: "Segoe UI", "Bahnschrift", "Segoe UI Symbol", sans-serif;
+  -fx-font-family:
+    "Segoe UI", "SF Pro Text", "Helvetica Neue", "Bahnschrift",
+    "Segoe UI Symbol", "Apple Symbols", sans-serif;
   -fx-font-size: 16px;
   -fx-base: #131622;
   -fx-control-inner-background: #131622;
