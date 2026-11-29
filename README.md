@@ -2,7 +2,7 @@
 
 # ◈ Kharchik
 
-**A fast, private, offline desktop expense tracker — built for everyone.**
+**A fast, private, offline desktop expense tracker — built for individuals and families.**
 
 No accounts. No subscriptions. No Java installation required.
 
@@ -30,15 +30,16 @@ No accounts. No subscriptions. No Java installation required.
 
 ## 🚀 Why Kharchik?
 
-- **⚡ 2-Second Quick Add:** Log an expense or income directly from the Dashboard without opening a single popup.
+- **⚡ 2-Second Quick Add:** Log an expense or income directly from the Dashboard without opening a popup—including batch entries like `12 12 40` or `12+12+40` in Daily Balance Sheet mode.
 - **🎨 Aurora Bento UI:** Clean dark glassmorphic interface with subtle ambient motion, color-coded category badges, and large, easy-to-read typography.
 - **🔀 3 Flexible Tracking Modes:**
   - **Standard:** Full income vs. expenses, 6-month trends, and category breakdowns.
   - **Expenses Only:** Minimalist view focused purely on daily average and top spending categories.
-  - **Daily Balance Sheet:** Day-by-day ledger where your remaining balance carries forward automatically—great for daily cash or allowance tracking.
+  - **Daily Balance Sheet:** Day-by-day ledger where your remaining balance carries forward automatically, complete with a clickable month-at-a-glance summary.
+- **👨‍👩‍👧‍👦 Family Profiles & Merging:** Turn any tracking mode into a **Family profile** to add members, tag transactions by person (or `Shared`), and filter dashboards, daily sheets, and tables by member. Already tracking on a personal profile? Merge it straight into a Family profile with one click without losing your history.
 - **👥 Multiple Profiles:** Keep personal, college, or family finances completely separate on the same PC.
-- **🔒 100% Offline & Private:** All data is stored locally in a single SQLite database. Your finances never leave your device, and updating the app never deletes your data.
-- **📤 One-Click CSV Export:** Export your full transaction history anytime for Excel or Google Sheets.
+- **🔒 100% Offline, Private & Auto-Backed Up:** All data stays locally in SQLite (`~/.kharchik/kharchik.db`) with automatic rolling 7-day daily backups in `~/.kharchik/backups/`. Updating the app never deletes your data.
+- **📤 One-Click CSV Export:** Export your full transaction history (including member tags) anytime for Excel or Google Sheets.
 
 ---
 
@@ -61,11 +62,12 @@ No accounts. No subscriptions. No Java installation required.
 
 ## ⌨️ Keyboard Shortcuts
 
-| Shortcut       | Action                                         |
-| :------------- | :--------------------------------------------- |
-| `Ctrl + N`     | Open the Add Transaction dialog                |
+| Shortcut | Action |
+| :--- | :--- |
+| `Ctrl + N` (`⌘ + N`) | Open the Add Transaction dialog |
+| `Ctrl + ← / →` (`⌘ + ← / →`) | Step one day back or forward in Daily Balance Sheet mode |
 | `Double-click` | Edit any transaction in the Transactions table |
-| `Delete`       | Delete the selected transaction                |
+| `Delete` | Delete the selected transaction |
 
 ---
 
@@ -78,4 +80,3 @@ git clone [https://github.com/Bombay-CodeCraft/Kharchik.git](https://github.com/
 cd Kharchik
 mvn clean package
 java -jar target/kharchik-all.jar
-```
