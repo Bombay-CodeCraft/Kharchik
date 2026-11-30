@@ -565,10 +565,6 @@ public class App extends Application {
 
         TextField noteField = new TextField();
         noteField.setPromptText("Quick note (optional)...");
-        noteField.setVisible(!sheetMode);
-        noteField.setManaged(!sheetMode);
-        catBox.setVisible(!sheetMode);
-        catBox.setManaged(!sheetMode);
         HBox.setHgrow(noteField, Priority.ALWAYS);
 
         Button expBtn = new Button("↘  Add Expense");
@@ -588,7 +584,7 @@ public class App extends Application {
             LocalDate d = sheetMode ? selectedDate : LocalDate.now();
             refocusAmount = true;
             for (double v : vals) {
-                db.add(new Txn(0, d, "EXPENSE", sheetMode ? "Daily" : catBox.getValue(), v, noteField.getText().trim(),
+                db.add(new Txn(0, d, "EXPENSE", catBox.getValue(), v, noteField.getText().trim(),
                         familyMode ? memberBox.getValue() : ""));
             }
             reload();
@@ -691,7 +687,7 @@ public class App extends Application {
     }
 
     private VBox daySheetCard(LocalDate date) {
-        boolean sheetCaptions = false; // set to true to show category chips on the daily sheet
+        boolean sheetCaptions = true; // set to true to show category chips on the daily sheet
         double opening = txns.stream()
                 .filter(this::matchesMember)
                 .filter(t -> t.date().isBefore(date))
@@ -756,7 +752,7 @@ public class App extends Application {
                 mem.setMinWidth(Region.USE_PREF_SIZE);
                 row.getChildren().add(mem);
             }
-            row.getChildren().addAll(hspacer(), price, editBtn, delBtn);
+            row.getChildren().addAll(note, hspacer(), price, editBtn, delBtn);
             row.setAlignment(Pos.CENTER_LEFT);
             row.getStyleClass().add("sheet-row");
             items.getChildren().add(row);
@@ -855,12 +851,8 @@ public class App extends Application {
         if (familyMode) {
             table.getColumns().add(col("MEMBER", 130, t -> t.member().isBlank() ? "Shared" : t.member()));
         }
-        if (!dailySheetMode)
-            table.getColumns().add(cCat);
-        else
-            table.getColumns().add(col("TYPE", 120, t -> t.type().equals("INCOME") ? "Given" : "Spent"));
-        if (!dailySheetMode)
-            table.getColumns().add(cNote);
+        table.getColumns().add(cCat);
+        table.getColumns().add(cNote);
         table.getColumns().add(cAmt);
 
         table.setRowFactory(tv -> {
@@ -1078,9 +1070,7 @@ public class App extends Application {
         memberField.setManaged(fam);
         VBox noteField = field("NOTE", note);
 
-        VBox form = sheet
-                ? new VBox(14, seg, field("AMOUNT (₹)", amt), memberField, field("DATE", dp))
-                : new VBox(14, seg, field("AMOUNT (₹)", amt), catField, memberField, field("DATE", dp), noteField);
+        VBox form = new VBox(14, seg, field("AMOUNT (₹)", amt), catField, memberField, field("DATE", dp), noteField);
         form.setPrefWidth(390);
         form.setPadding(new Insets(8, 4, 4, 4));
 
@@ -1096,7 +1086,7 @@ public class App extends Application {
                 return null;
             dp.commitValue();
             return new Txn(ex == null ? 0 : ex.id(), dp.getValue(), inc.isSelected() ? "INCOME" : "EXPENSE",
-                    sheet ? (ex != null ? ex.category() : (inc.isSelected() ? "Allowance" : "Daily")) : cat.getValue(),
+                    cat.getValue(),
                     parse(amt.getText()),
                     note.getText().trim(),
                     fam ? memberBox.getValue() : "");
