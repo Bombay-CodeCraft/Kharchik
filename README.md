@@ -31,15 +31,16 @@ No accounts. No subscriptions. No Java installation required.
 ## 🚀 Why Kharchik?
 
 - **⚡ 2-Second Quick Add:** Log an expense or income directly from the Dashboard without opening a popup—including batch entries like `12 12 40` or `12+12+40` in Daily Balance Sheet mode.
-- **🎨 Aurora Bento UI:** Clean dark glassmorphic interface with subtle ambient motion, color-coded category badges, and large, easy-to-read typography.
+- **🎨 Aurora Bento UI:** Clean dark glassmorphic interface with subtle ambient motion, color-coded category badges, responsive charts, and large, easy-to-read typography.
 - **🔀 3 Flexible Tracking Modes:**
   - **Standard:** Full income vs. expenses, 6-month trends, and category breakdowns.
   - **Expenses Only:** Minimalist view focused purely on daily average and top spending categories.
   - **Daily Balance Sheet:** Day-by-day ledger where your remaining balance carries forward automatically, complete with a clickable month-at-a-glance summary.
+- **💬 WhatsApp-Ready Table Copy:** Multi-select rows in the Transactions tab (or click **Copy Day** in Daily Balance Sheet mode) to copy a cleanly aligned monospace table with totals—ready to paste straight into WhatsApp.
 - **👨‍👩‍👧‍👦 Family Profiles & Merging:** Turn any tracking mode into a **Family profile** to add members, tag transactions by person (or `Shared`), and filter dashboards, daily sheets, and tables by member. Already tracking on a personal profile? Merge it straight into a Family profile with one click without losing your history.
 - **👥 Multiple Profiles:** Keep personal, college, or family finances completely separate on the same PC.
 - **🔒 100% Offline, Private & Auto-Backed Up:** All data stays locally in SQLite (`~/.kharchik/kharchik.db`) with automatic rolling 7-day daily backups in `~/.kharchik/backups/`. Updating the app never deletes your data.
-- **📤 One-Click CSV Export:** Export your full transaction history (including member tags) anytime for Excel or Google Sheets.
+- **📤 One-Click CSV Export & Bulk Actions:** Export your full transaction history (including member tags) anytime for Excel or Google Sheets, or multi-select rows to copy or delete in bulk.
 
 ---
 
@@ -53,30 +54,11 @@ No accounts. No subscriptions. No Java installation required.
 
 > **First-time launch note:** Because Kharchik is a free, open-source indie app without a paid Microsoft signing certificate, Windows SmartScreen will show a one-time blue prompt. Click **More info → Run anyway** to launch it.
 
-### macOS
+### macOS (Apple Silicon)
 
-1. Download **`Kharchik-macOS.zip`** from the **[Latest Release](https://github.com/Bombay-CodeCraft/Kharchik/releases/latest)** and unzip it.
-2. **Right-click `Kharchik.app` → Open → Open** on the first launch (macOS Gatekeeper prompt for unsigned open-source apps).
-
----
-
-## ⌨️ Keyboard Shortcuts
-
-| Shortcut | Action |
-| :--- | :--- |
-| `Ctrl + N` (`⌘ + N`) | Open the Add Transaction dialog |
-| `Ctrl + ← / →` (`⌘ + ← / →`) | Step one day back or forward in Daily Balance Sheet mode |
-| `Double-click` | Edit any transaction in the Transactions table |
-| `Delete` | Delete the selected transaction |
-
----
-
-## 🛠️ Build From Source (Developers)
-
-Requires **JDK 21** and **Maven**:
-
-```bash
-git clone [https://github.com/Bombay-CodeCraft/Kharchik.git](https://github.com/Bombay-CodeCraft/Kharchik.git)
-cd Kharchik
-mvn clean package
-java -jar target/kharchik-all.jar
+1. Go to the **[Latest Release](https://github.com/Bombay-CodeCraft/Kharchik/releases/latest)** and download **`Kharchik-1.0.2.dmg`**.
+2. Open the `.dmg` file and drag **Kharchik** into your **Applications** folder.
+3. Because Kharchik is an unsigned open-source app, macOS Gatekeeper will block it on first launch. Open **Terminal** and run this once:
+   ```bash
+   xattr -cr /Applications/Kharchik.app
+   ```

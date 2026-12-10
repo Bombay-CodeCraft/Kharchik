@@ -10,13 +10,14 @@ import javafx.collections.ObservableList;
 import javafx.collections.transformation.FilteredList;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
-import javafx.geometry.Side;
 import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.image.Image;
 import javafx.scene.chart.*;
 import javafx.scene.control.*;
 import javafx.scene.effect.GaussianBlur;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.ClipboardContent;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyCodeCombination;
 import javafx.scene.input.KeyCombination;
@@ -230,7 +231,7 @@ public class App extends Application {
         s.getIcons().addAll(
                 new Image(getClass().getResourceAsStream("/icon-32.png")),
                 new Image(getClass().getResourceAsStream("/icon.png")));
-        s.setTitle("Kharchik 1.0.1");
+        s.setTitle("Kharchik 1.0.2");
         s.setScene(scene);
         s.setMinWidth(1020);
         s.setMinHeight(680);
@@ -407,17 +408,43 @@ public class App extends Application {
         Map<String, Double> byCat = list.stream()
                 .filter(t -> t.type().equals("EXPENSE"))
                 .collect(Collectors.groupingBy(Txn::category, Collectors.summingDouble(Txn::amount)));
+        String[] pieColors = {
+                "#7c5cff", "#00e5ff", "#ff5e84", "#2ee59d",
+                "#ffb84d", "#a78bfa", "#38bdf8", "#94a3b8"
+        };
         PieChart pie = new PieChart();
         pie.getStyleClass().add("pie");
-        byCat.entrySet().stream()
-                .sorted(Map.Entry.<String, Double>comparingByValue().reversed())
-                .forEach(e -> pie.getData()
-                        .add(new PieChart.Data(catLabel(e.getKey()) + "  " + fmt(e.getValue()), e.getValue())));
         pie.setLabelsVisible(false);
-        pie.setLegendSide(Side.RIGHT);
+        pie.setLegendVisible(false);
         pie.setAnimated(false);
-        pie.setMinHeight(270);
-        Node pieNode = byCat.isEmpty() ? empty("No expenses logged this month.") : pie;
+        pie.setMinHeight(360);
+        pie.setPrefHeight(400);
+
+        FlowPane legend = new FlowPane(16, 10);
+        legend.setAlignment(Pos.CENTER);
+
+        int colorIdx = 0;
+        for (Map.Entry<String, Double> e : byCat.entrySet().stream()
+                .sorted(Map.Entry.<String, Double>comparingByValue().reversed())
+                .toList()) {
+            pie.getData().add(new PieChart.Data(e.getKey(), e.getValue()));
+
+            Rectangle dot = new Rectangle(11, 11, Color.web(pieColors[colorIdx % pieColors.length]));
+            dot.setArcWidth(4);
+            dot.setArcHeight(4);
+
+            Label text = new Label(catLabel(e.getKey()) + "  " + fmt(e.getValue()));
+            text.getStyleClass().add("chart-legend-item");
+
+            HBox item = new HBox(8, dot, text);
+            item.setAlignment(Pos.CENTER_LEFT);
+            legend.getChildren().add(item);
+            colorIdx++;
+        }
+
+        VBox pieWrap = new VBox(14, pie, legend);
+        pieWrap.setAlignment(Pos.CENTER);
+        Node pieNode = byCat.isEmpty() ? empty("No expenses logged this month.") : pieWrap;
 
         // Six-month bars
         BarChart<String, Number> bars = new BarChart<>(new CategoryAxis(), new NumberAxis());
@@ -713,7 +740,17 @@ public class App extends Application {
                 : "Opening balance: " + fmt(opening));
         balMeta.getStyleClass().add("meta-pill");
 
-        HBox header = new HBox(12, dateLbl, hspacer(), balMeta);
+        Button copyDay = ghost("❐  Copy Day");
+        copyDay.setDisable(dayTxns.isEmpty());
+        copyDay.setOnAction(e -> {
+            copyForWhatsApp(dayTxns);
+            copyDay.setText("✓  Copied");
+            PauseTransition pt = new PauseTransition(Duration.seconds(1.5));
+            pt.setOnFinished(ev -> copyDay.setText("❐  Copy Day"));
+            pt.play();
+        });
+
+        HBox header = new HBox(12, dateLbl, hspacer(), balMeta, copyDay);
         header.setAlignment(Pos.CENTER_LEFT);
 
         VBox items = new VBox(8);
@@ -827,6 +864,7 @@ public class App extends Application {
         type.valueProperty().addListener((o, a, b) -> apply.run());
 
         TableView<Txn> table = new TableView<>(filtered);
+        table.getSelectionModel().setSelectionMode(SelectionMode.MULTIPLE);
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY);
         table.setPlaceholder(new Label("No entries match. Press Ctrl+N to add one."));
         TableColumn<Txn, String> cDate = col("DATE", 120, t -> t.date().format(DAY));
@@ -863,21 +901,39 @@ public class App extends Application {
             });
             return r;
         });
-        table.setOnKeyPressed(e -> {
-            if (e.getCode() == KeyCode.DELETE)
-                confirmDelete(table.getSelectionModel().getSelectedItem());
-        });
-
         Button edit = ghost("✎  Edit");
         Button del = ghost("×  Delete");
+        Button copy = ghost("❐  Copy");
         Button export = ghost("⤓  Export CSV");
-        edit.disableProperty().bind(table.getSelectionModel().selectedItemProperty().isNull());
+
+        edit.disableProperty().bind(Bindings.size(table.getSelectionModel().getSelectedItems()).isNotEqualTo(1));
         del.disableProperty().bind(table.getSelectionModel().selectedItemProperty().isNull());
+        copy.disableProperty().bind(Bindings.isEmpty(table.getSelectionModel().getSelectedItems()));
+
+        Runnable doCopy = () -> {
+            List<Txn> sel = new ArrayList<>(table.getSelectionModel().getSelectedItems());
+            if (sel.isEmpty())
+                return;
+            copyForWhatsApp(sel);
+            copy.setText("✓  Copied");
+            PauseTransition pt = new PauseTransition(Duration.seconds(1.5));
+            pt.setOnFinished(ev -> copy.setText("❐  Copy"));
+            pt.play();
+        };
+
+        table.setOnKeyPressed(e -> {
+            if (e.getCode() == KeyCode.DELETE)
+                confirmDeleteMany(new ArrayList<>(table.getSelectionModel().getSelectedItems()));
+            else if (e.getCode() == KeyCode.C && e.isShortcutDown())
+                doCopy.run();
+        });
+
         edit.setOnAction(e -> editDialog(table.getSelectionModel().getSelectedItem()));
-        del.setOnAction(e -> confirmDelete(table.getSelectionModel().getSelectedItem()));
+        del.setOnAction(e -> confirmDeleteMany(new ArrayList<>(table.getSelectionModel().getSelectedItems())));
+        copy.setOnAction(e -> doCopy.run());
         export.setOnAction(e -> exportCsv());
 
-        HBox tools = new HBox(10, search, type, edit, del, export);
+        HBox tools = new HBox(10, search, type, copy, edit, del, export);
         tools.setAlignment(Pos.CENTER_LEFT);
         VBox card = new VBox(16, tools, table);
         card.getStyleClass().add("card");
@@ -908,6 +964,26 @@ public class App extends Application {
         });
     }
 
+    private void confirmDeleteMany(List<Txn> items) {
+        if (items == null || items.isEmpty())
+            return;
+        if (items.size() == 1) {
+            confirmDelete(items.get(0));
+            return;
+        }
+        Alert a = new Alert(Alert.AlertType.CONFIRMATION,
+                "Delete " + items.size() + " selected entries? This can't be undone.",
+                ButtonType.YES, ButtonType.NO);
+        a.setTitle("Delete entries");
+        a.setHeaderText(null);
+        styled(a);
+        a.showAndWait().filter(b -> b == ButtonType.YES).ifPresent(b -> {
+            for (Txn t : items)
+                db.delete(t.id());
+            reload();
+        });
+    }
+
     private void exportCsv() {
         FileChooser fc = new FileChooser();
         fc.setTitle("Export all entries");
@@ -927,7 +1003,73 @@ public class App extends Application {
         }
     }
 
-    // ---------------------------------------------------------------- budgets
+    private void copyForWhatsApp(List<Txn> items) {
+        DateTimeFormatter shortDay = DateTimeFormatter.ofPattern("dd MMM");
+        List<String[]> rows = new ArrayList<>();
+        double netTotal = 0;
+
+        for (Txn t : items) {
+            String date = t.date().format(shortDay);
+            String mem = t.member().isBlank() ? "Shared" : t.member();
+            String cat = t.category();
+            String note = t.note().isBlank() ? "-" : t.note();
+            if (note.length() > 18)
+                note = note.substring(0, 17) + "…";
+            String amt = signed(t);
+            netTotal += t.type().equals("INCOME") ? t.amount() : -t.amount();
+
+            if (familyMode)
+                rows.add(new String[] { date, mem, cat, note, amt });
+            else
+                rows.add(new String[] { date, cat, note, amt });
+        }
+
+        String[] headers = familyMode
+                ? new String[] { "Date", "Member", "Category", "Note", "Amount" }
+                : new String[] { "Date", "Category", "Note", "Amount" };
+
+        int cols = headers.length;
+        int[] widths = new int[cols];
+        for (int i = 0; i < cols; i++)
+            widths[i] = headers[i].length();
+        for (String[] r : rows)
+            for (int i = 0; i < cols; i++)
+                widths[i] = Math.max(widths[i], r[i].length());
+
+        StringBuilder sb = new StringBuilder("```\n");
+        for (int i = 0; i < cols; i++) {
+            boolean right = (i == cols - 1);
+            sb.append(String.format(right ? "%" + widths[i] + "s" : "%-" + widths[i] + "s", headers[i]));
+            if (i < cols - 1)
+                sb.append(" | ");
+        }
+        sb.append("\n");
+        for (int i = 0; i < cols; i++) {
+            sb.append("-".repeat(widths[i]));
+            if (i < cols - 1)
+                sb.append("-+-");
+        }
+        sb.append("\n");
+        for (String[] r : rows) {
+            for (int i = 0; i < cols; i++) {
+                boolean right = (i == cols - 1);
+                sb.append(String.format(right ? "%" + widths[i] + "s" : "%-" + widths[i] + "s", r[i]));
+                if (i < cols - 1)
+                    sb.append(" | ");
+            }
+            sb.append("\n");
+        }
+        for (int i = 0; i < cols; i++) {
+            sb.append("-".repeat(widths[i]));
+            if (i < cols - 1)
+                sb.append("-+-");
+        }
+        sb.append("\nTotal: ").append(fmt(simpleMode ? Math.abs(netTotal) : netTotal)).append("\n```");
+
+        ClipboardContent cc = new ClipboardContent();
+        cc.putString(sb.toString());
+        Clipboard.getSystemClipboard().setContent(cc);
+    }// ---------------------------------------------------------------- budgets
 
     private Node budgetsPage() {
         Map<String, Double> budgets = db.budgets();
