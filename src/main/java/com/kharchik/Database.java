@@ -284,6 +284,13 @@ public class Database {
                 t.member() == null ? "" : t.member(), t.id(), profileId);
     }
 
+    /** Puts back a deleted entry with its original id (used by Undo). */
+    public void restore(Txn t, long pid) {
+        run("INSERT OR IGNORE INTO txn(id,profile_id,date,type,category,amount,note,member) VALUES(?,?,?,?,?,?,?,?)",
+                t.id(), pid, t.date().toString(), t.type(), t.category(), t.amount(), t.note(),
+                t.member() == null ? "" : t.member());
+    }
+
     public void delete(long id) {
         run("DELETE FROM txn WHERE id=? AND profile_id=?", id, profileId);
     }

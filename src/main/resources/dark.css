@@ -1,0 +1,87 @@
+/* Kharchik — Figma dark theme */
+.root {
+  -paper: #151e19;
+  -surface: #202c24;
+  -ink: #eef3e9;
+  -muted: #bccbbf;
+  -rule: #46584b;
+  -leaf: #31483a;
+  -clay: #f1a990;
+  -accent: #b8d8b2;
+  -fx-base: #202c24;
+}
+.pill-tab:hover,
+.nav-btn:hover,
+.ghost-btn:hover,
+.quick-inc-btn:hover,
+.date-arrow:hover,
+.activity-row:hover,
+.sheet-row:hover,
+.profile-item:hover {
+  -fx-background-color: #2a382f;
+}
+.stat-icon {
+  -fx-background-color: -leaf;
+}
+.icon-coral,
+.icon-cyan {
+  -fx-background-color: #4a3029;
+}
+.icon-coral .icon,
+.icon-cyan .icon {
+  -fx-stroke: #f1a990;
+}
+.quick-bolt {
+  -fx-background-color: #3a3424;
+}
+.quick-bolt .icon {
+  -fx-stroke: #e3c882;
+}
+.text-field {
+  -fx-prompt-text-fill: #8fa095;
+}
+.primary-btn,
+.quick-exp-btn {
+  -fx-background-color: #3d6f55;
+}
+.primary-btn:hover,
+.quick-exp-btn:hover {
+  -fx-background-color: #4a8265;
+}
+.row-icon,
+.row-icon.cat-amber,
+.row-icon.cat-cyan,
+.row-icon.cat-pink,
+.row-icon.cat-violet,
+.row-icon.cat-coral,
+.row-icon.cat-mint,
+.row-icon.cat-indigo,
+.row-icon.cat-slate {
+  -fx-background-color: #31483a;
+}
+.row-icon .icon,
+.row-icon.cat-amber .icon,
+.row-icon.cat-cyan .icon,
+.row-icon.cat-pink .icon,
+.row-icon.cat-violet .icon,
+.row-icon.cat-coral .icon,
+.row-icon.cat-mint .icon,
+.row-icon.cat-indigo .icon,
+.row-icon.cat-slate .icon {
+  -fx-stroke: #cfe3c9;
+}
+.bar-income {
+  -fx-background-color: #b8d8b2;
+}
+.win-btn:hover {
+  -fx-background-color: #2a382f;
+}
+
+.win-close:hover {
+  -fx-background-color: #c42b1c;
+}
+
+.mac-unfocused .mac-light {
+  -fx-background-color: #4e5750;
+  -fx-border-color: #3f4841;
+}
